@@ -46,11 +46,16 @@ export function checkWindow(v: { start: string; end: string }, ctx: z.Refinement
 }
 
 export const topSchema = z.number().int().min(1).max(MAX_TOP).optional();
+const SCHEDULE_ADDRESS = /^[^@\s]+@[^@\s.]+(\.[^@\s.]+)+$/;
+
 /** An address, or the neutral alias `primary` (any case) for the connection's own calendar. */
 const scheduleId = z
   .string()
   .min(1)
-  .refine((v) => v.toLowerCase() === 'primary' || /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v), 'a schedule is an email address or primary');
+  // Length first (an address is at most 320 characters), then a pattern whose
+  // classes cannot overlap, so matching is linear: no backtracking blow-up.
+  .max(320)
+  .refine((v) => v.toLowerCase() === 'primary' || SCHEDULE_ADDRESS.test(v), 'a schedule is an email address or primary');
 export const schedulesSchema = z.array(scheduleId).min(1).max(MAX_SCHEDULES).default(['primary']);
 
 /** UTC ISO instant (Z) for an RFC 3339 input. */
@@ -105,9 +110,11 @@ function response(r: string | undefined): EventResponse {
  * floating midnight or converts it to a UTC instant is NOT verified against a
  * real tenant. Either way the instant is within half a day of the intended
  * date's midnight for any zone from UTC-12 to UTC+12, so rounding to the NEAREST
- * UTC midnight is right for both renderings. Known gap: zones UTC+13 and UTC+14
- * (Tonga, Samoa, Kiribati) convert to 10:00-11:00 the day before and round to
- * the wrong day if Graph does convert; confirm on a tenant before relying on it.
+ * UTC midnight is right for both renderings. Known gaps, only if Graph converts
+ * (unverified on a tenant): any zone east of UTC+12 (UTC+12:45 Chatham, UTC+13 NZDT,
+ * Tonga, Samoa, UTC+14 Kiribati) converts to a time before 12:00 the day before and
+ * rounds to the wrong day. Exactly UTC-12 (uninhabited) lands on a tie, which rounds
+ * to the next day; UTC+12 (NZST, Fiji), the inhabited zone on that tie, is right.
  */
 export function allDayDate(dateTime: string): string {
   const t = Date.parse(graphUtc(dateTime));

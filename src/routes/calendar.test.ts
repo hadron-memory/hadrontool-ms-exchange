@@ -233,3 +233,22 @@ describe('all-day events (P2-1)', () => {
     expect(res.body.events[0].end.date).toBe('2026-12-03');
   });
 });
+
+describe('schedule id matching is linear (SEC10 P2)', () => {
+  it('refuses a 100 KB pathological id quickly, and an over-long id by length', async () => {
+    const connectionId = await seedConnection();
+    const evil = 'a@' + 'b.'.repeat(50000) + '@';
+    const t0 = Date.now();
+    const res = await request(createApp(db, fakeProvider(), async () => {})).post('/ops/get-schedule').set(AUTH).send({ connectionId, ...WINDOW, schedules: [evil] });
+    expect(res.status).toBe(400);
+    expect(Date.now() - t0).toBeLessThan(500);
+  });
+
+  it('still accepts ordinary addresses and refuses malformed ones', async () => {
+    const connectionId = await seedConnection();
+    for (const [id, status] of [['a@b.edu', 200], ['first.last@sub.example.co.uk', 200], ['a@b', 400], ['a@.b', 400], ['a@b..c', 400], ['@b.c', 400], ['a b@c.d', 400]] as const) {
+      const r = await request(createApp(db, fakeProvider(), async () => {})).post('/ops/get-schedule').set(AUTH).send({ connectionId, ...WINDOW, schedules: [id] });
+      expect(r.status, id).toBe(status);
+    }
+  });
+});
