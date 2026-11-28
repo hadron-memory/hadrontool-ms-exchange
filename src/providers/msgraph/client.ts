@@ -210,29 +210,7 @@ export const msGraphProvider: MsGraphProvider = {
         .top(top)
         .orderby('start/dateTime')
         .get();
-      const events = response.value as GraphEvent[];
-      // With the UTC Prefer header an all-day event comes back as a UTC instant
-      // (midnight in its own zone, converted), which is the wrong calendar date
-      // east of UTC. Read the same view WITHOUT the header: an all-day event is
-      // then midnight in its own zone, and its date is the first ten characters.
-      if (events.some((e) => e.isAllDay)) {
-        const local = await client
-          .api('/me/calendarView')
-          .query({ startDateTime: start, endDateTime: end })
-          .select(['id', 'isAllDay', 'start', 'end'])
-          .top(top)
-          .orderby('start/dateTime')
-          .get();
-        const dates = new Map<string, GraphEvent>((local.value as GraphEvent[]).map((e) => [e.id, e]));
-        for (const e of events) {
-          const l = e.isAllDay ? dates.get(e.id) : undefined;
-          if (l) {
-            e.allDayStartDate = l.start.dateTime.slice(0, 10);
-            e.allDayEndDate = l.end.dateTime.slice(0, 10);
-          }
-        }
-      }
-      return events;
+      return response.value as GraphEvent[];
     });
   },
 

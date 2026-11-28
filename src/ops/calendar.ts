@@ -47,7 +47,10 @@ export function checkWindow(v: { start: string; end: string }, ctx: z.Refinement
 
 export const topSchema = z.number().int().min(1).max(MAX_TOP).optional();
 /** An address, or the neutral alias `primary` (any case) for the connection's own calendar. */
-const scheduleId = z.string().min(1).refine((v) => v.toLowerCase() === 'primary' || v.includes('@'), 'a schedule is an email address or primary');
+const scheduleId = z
+  .string()
+  .min(1)
+  .refine((v) => v.toLowerCase() === 'primary' || /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v), 'a schedule is an email address or primary');
 export const schedulesSchema = z.array(scheduleId).min(1).max(MAX_SCHEDULES).default(['primary']);
 
 /** UTC ISO instant (Z) for an RFC 3339 input. */
@@ -96,9 +99,24 @@ function response(r: string | undefined): EventResponse {
   return 'none';
 }
 
-function boundary(t: { dateTime: string }, allDay: boolean, localDate?: string) {
+/**
+ * The calendar date of an all-day boundary. Graph documents an all-day event as
+ * midnight in one time zone, but whether the UTC rendering we request keeps that
+ * floating midnight or converts it to a UTC instant is NOT verified against a
+ * real tenant. Either way the instant is within half a day of the intended
+ * date's midnight for any zone from UTC-12 to UTC+12, so rounding to the NEAREST
+ * UTC midnight is right for both renderings. Known gap: zones UTC+13 and UTC+14
+ * (Tonga, Samoa, Kiribati) convert to 10:00-11:00 the day before and round to
+ * the wrong day if Graph does convert; confirm on a tenant before relying on it.
+ */
+export function allDayDate(dateTime: string): string {
+  const t = Date.parse(graphUtc(dateTime));
+  return new Date(Math.round(t / DAY_MS) * DAY_MS).toISOString().slice(0, 10);
+}
+
+function boundary(t: { dateTime: string }, allDay: boolean) {
   return allDay
-    ? { dateTime: null, date: localDate ?? t.dateTime.slice(0, 10), timeZone: null }
+    ? { dateTime: null, date: allDayDate(t.dateTime), timeZone: null }
     : { dateTime: graphUtc(t.dateTime), date: null, timeZone: 'UTC' };
 }
 
@@ -111,8 +129,8 @@ export function normalizeEvent(e: GraphEvent) {
     title: e.subject ?? null,
     description: e.bodyPreview ?? null,
     location: e.location?.displayName || null,
-    start: boundary(e.start, allDay, e.allDayStartDate),
-    end: boundary(e.end, allDay, e.allDayEndDate),
+    start: boundary(e.start, allDay),
+    end: boundary(e.end, allDay),
     isAllDay: allDay,
     status: e.isCancelled ? ('cancelled' as const) : e.showAs === 'tentative' ? ('tentative' as const) : ('confirmed' as const),
     organizer: e.organizer?.emailAddress

@@ -211,26 +211,23 @@ describe('schedule ids', () => {
     const provider = fakeProvider();
     await request(createApp(db, provider, async () => {})).post('/ops/get-schedule').set(AUTH).send({ connectionId, ...WINDOW, schedules: ['Primary'] }).expect(200);
     expect(provider.calls[0][1][1]).toEqual(['prof@example.edu']);
-    const bad = await request(createApp(db, fakeProvider(), async () => {})).post('/ops/get-schedule').set(AUTH).send({ connectionId, ...WINDOW, schedules: ['not an address'] });
+    const bad = await request(createApp(db, fakeProvider(), async () => {})).post('/ops/get-schedule').set(AUTH).send({ connectionId, ...WINDOW, schedules: ['a@b'] });
     expect(bad.status).toBe(400);
   });
 });
 
 describe('all-day events (P2-1)', () => {
-  it('uses the event\'s own local dates, not the UTC rendering, east of UTC', async () => {
+  const allDay = (id: string, s: string, e: string) =>
+    graphEvent({ id, isAllDay: true, start: { dateTime: s, timeZone: 'UTC' }, end: { dateTime: e, timeZone: 'UTC' } });
+
+  it.each([
+    ['floating midnight (no conversion)', '2026-12-02T00:00:00.0000000', '2026-12-03T00:00:00.0000000'],
+    ['converted from UTC+10 (14:00 the day before)', '2026-12-01T14:00:00.0000000', '2026-12-02T14:00:00.0000000'],
+    ['converted from UTC-8 (08:00 same day)', '2026-12-02T08:00:00.0000000', '2026-12-03T08:00:00.0000000'],
+  ])('gives the intended date 2026-12-02 for %s', async (_n, s, e) => {
     const connectionId = await seedConnection();
     const provider = fakeProvider();
-    provider.listCalendarView = async () => ({
-      data: [
-        // 2026-12-02 all day in UTC+10: Graph with the UTC Prefer header says 2026-12-01T14:00Z.
-        graphEvent({
-          id: 'east', isAllDay: true,
-          start: { dateTime: '2026-12-01T14:00:00.0000000', timeZone: 'UTC' },
-          end: { dateTime: '2026-12-02T14:00:00.0000000', timeZone: 'UTC' },
-          allDayStartDate: '2026-12-02', allDayEndDate: '2026-12-03',
-        }),
-      ],
-    });
+    provider.listCalendarView = async () => ({ data: [allDay('a', s, e)] });
     const res = await request(createApp(db, provider, async () => {})).post('/ops/list-events').set(AUTH).send({ connectionId, ...WINDOW });
     expect(res.body.events[0].start).toEqual({ dateTime: null, date: '2026-12-02', timeZone: null });
     expect(res.body.events[0].end.date).toBe('2026-12-03');
