@@ -277,7 +277,22 @@ describe('all-day events take their date from the event\'s own zone (#9)', () =>
   });
 
   it('uses the end zone for the end boundary when it differs', async () => {
-    const out = await read(ev('Tonga Standard Time', '2026-12-01T11:00:00.0000000', '2026-12-03T08:00:00.0000000', 'Pacific Standard Time'));
+    // The start is Pacific (08:00Z = local midnight 2026-12-02), the end Tonga (2026-12-02T11:00Z = local midnight 12-03):
+    // only the end zone gives 12-03 (with the start zone the end is 03:00 and rounding gives 12-02).
+    const out = await read(ev('Pacific Standard Time', '2026-12-02T08:00:00.0000000', '2026-12-02T11:00:00.0000000', 'Tonga Standard Time'));
+    expect(out.start.date).toBe('2026-12-02');
+    expect(out.end.date).toBe('2026-12-03');
+  });
+
+  it('gives cases only the zone path gets right (rounding would pick the other day)', async () => {
+    // Dateline (UTC-12): local midnight 12-02 is 12:00Z, a tie that rounds to 12-03.
+    expect((await read(ev('Dateline Standard Time', '2026-12-02T12:00:00.0000000', '2026-12-03T12:00:00.0000000'))).start.date).toBe('2026-12-02');
+    // Chatham standard time (UTC+12:45, June): local midnight 06-02 is 06-01T11:15Z, which rounds to 06-01.
+    expect((await read(ev('Chatham Islands Standard Time', '2026-06-01T11:15:00.0000000', '2026-06-02T11:15:00.0000000'))).start.date).toBe('2026-06-02');
+  });
+
+  it('does not read a prototype property as a zone, and an unknown end zone falls back', async () => {
+    const out = await read(ev('constructor', '2026-12-01T14:00:00.0000000', '2026-12-02T14:00:00.0000000', 'Nowhere Standard Time'));
     expect(out.start.date).toBe('2026-12-02');
     expect(out.end.date).toBe('2026-12-03');
   });

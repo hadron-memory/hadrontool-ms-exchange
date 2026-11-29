@@ -108,7 +108,7 @@ function response(r: string | undefined): EventResponse {
 /** A zone name Graph reports (IANA, or Windows mapped to IANA) as a name Intl accepts, or null when unknown. */
 function ianaZone(name: string | null | undefined): string | null {
   if (!name) return null;
-  for (const candidate of [name, WINDOWS_TO_IANA[name]]) {
+  for (const candidate of [name, Object.hasOwn(WINDOWS_TO_IANA, name) ? WINDOWS_TO_IANA[name] : undefined]) {
     if (!candidate) continue;
     try {
       new Intl.DateTimeFormat('en-US', { timeZone: candidate });
@@ -129,8 +129,8 @@ function roundedDate(t: number): string {
  * The calendar date of an all-day boundary. Graph documents an all-day event as midnight in the event's own
  * zone (`originalStartTimeZone` / `originalEndTimeZone`), and the UTC rendering we request may keep that floating
  * midnight or convert it to a UTC instant. Both are handled from the zone, with no rounding:
- *  - the instant is exactly midnight UTC: it is the floating rendering (a converted midnight is a UTC midnight only
- *    for UTC itself, which gives the same date), so the UTC date is the date;
+ *  - the instant is exactly midnight UTC: it is the floating rendering (or any UTC+0 zone, which gives the same
+ *    date), so the UTC date is the date. This is a shortcut: the rounding fallback gives the same answer;
  *  - otherwise it is converted: the date is the instant's date in the event's own zone, accepted only when that
  *    is local midnight (a nonexistent midnight or a disagreeing zone is not trusted).
  * A missing or unknown zone, or a local time that is not midnight, falls back to the nearest UTC midnight, which is
