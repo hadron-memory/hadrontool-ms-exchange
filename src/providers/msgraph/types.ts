@@ -68,6 +68,9 @@ export interface GraphEvent {
   start: GraphDateTimeZone;
   end: GraphDateTimeZone;
   isAllDay?: boolean;
+  /** The zone the event was created in (a Windows or an IANA name); an all-day event is midnight there. */
+  originalStartTimeZone?: string | null;
+  originalEndTimeZone?: string | null;
   isCancelled?: boolean;
   showAs?: string;
   isOrganizer?: boolean;
