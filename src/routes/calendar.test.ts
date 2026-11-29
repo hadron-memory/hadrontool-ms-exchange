@@ -234,6 +234,77 @@ describe('all-day events (P2-1)', () => {
   });
 });
 
+describe('all-day events take their date from the event\'s own zone (#9)', () => {
+  const ev = (zone: string | null, s: string, e: string, endZone?: string | null) =>
+    graphEvent({
+      id: 'a', isAllDay: true,
+      start: { dateTime: s, timeZone: 'UTC' }, end: { dateTime: e, timeZone: 'UTC' },
+      ...(zone === null ? {} : { originalStartTimeZone: zone }),
+      ...(endZone === undefined ? {} : { originalEndTimeZone: endZone }),
+    });
+  const read = async (e: ReturnType<typeof graphEvent>) => {
+    const connectionId = await seedConnection();
+    const provider = fakeProvider();
+    provider.listCalendarView = async () => ({ data: [e] });
+    const res = await request(createApp(db, provider, async () => {})).post('/ops/list-events').set(AUTH).send({ connectionId, ...WINDOW });
+    return res.body.events[0] as { start: { date: string }; end: { date: string } };
+  };
+
+  // Converted renderings east of UTC+12: the UTC instant is before 12:00 the day before, where rounding picks the wrong day.
+  it.each([
+    ['Tonga Standard Time (UTC+13)', 'Tonga Standard Time', '2026-12-01T11:00:00.0000000', '2026-12-02T11:00:00.0000000'],
+    ['Samoa Standard Time (UTC+13)', 'Samoa Standard Time', '2026-12-01T11:00:00.0000000', '2026-12-02T11:00:00.0000000'],
+    ['Line Islands Standard Time (UTC+14)', 'Line Islands Standard Time', '2026-12-01T10:00:00.0000000', '2026-12-02T10:00:00.0000000'],
+    ['Chatham Islands Standard Time (UTC+13:45)', 'Chatham Islands Standard Time', '2026-12-01T10:15:00.0000000', '2026-12-02T10:15:00.0000000'],
+    ['New Zealand Standard Time (NZDT, UTC+13)', 'New Zealand Standard Time', '2026-12-01T11:00:00.0000000', '2026-12-02T11:00:00.0000000'],
+    ['an IANA name (Pacific/Kiritimati)', 'Pacific/Kiritimati', '2026-12-01T10:00:00.0000000', '2026-12-02T10:00:00.0000000'],
+  ])('gives 2026-12-02 and 2026-12-03 for a converted %s', async (_n, zone, s, e) => {
+    const out = await read(ev(zone, s, e));
+    expect(out.start.date).toBe('2026-12-02');
+    expect(out.end.date).toBe('2026-12-03');
+  });
+
+  it('keeps the floating rendering right whatever zone the event names', async () => {
+    for (const zone of ['Pacific Standard Time', 'Tonga Standard Time', 'India Standard Time', null]) {
+      const out = await read(ev(zone, '2026-12-02T00:00:00.0000000', '2026-12-03T00:00:00.0000000'));
+      expect([zone, out.start.date, out.end.date]).toEqual([zone, '2026-12-02', '2026-12-03']);
+    }
+  });
+
+  it('converts west and east of UTC with a named zone', async () => {
+    expect((await read(ev('Pacific Standard Time', '2026-12-02T08:00:00.0000000', '2026-12-03T08:00:00.0000000'))).start.date).toBe('2026-12-02');
+    expect((await read(ev('AUS Eastern Standard Time', '2026-12-01T13:00:00.0000000', '2026-12-02T13:00:00.0000000'))).start.date).toBe('2026-12-02');
+  });
+
+  it('uses the end zone for the end boundary when it differs', async () => {
+    // The start is Pacific (08:00Z = local midnight 2026-12-02), the end Tonga (2026-12-02T11:00Z = local midnight 12-03):
+    // only the end zone gives 12-03 (with the start zone the end is 03:00 and rounding gives 12-02).
+    const out = await read(ev('Pacific Standard Time', '2026-12-02T08:00:00.0000000', '2026-12-02T11:00:00.0000000', 'Tonga Standard Time'));
+    expect(out.start.date).toBe('2026-12-02');
+    expect(out.end.date).toBe('2026-12-03');
+  });
+
+  it('gives cases only the zone path gets right (rounding would pick the other day)', async () => {
+    // Dateline (UTC-12): local midnight 12-02 is 12:00Z, a tie that rounds to 12-03.
+    expect((await read(ev('Dateline Standard Time', '2026-12-02T12:00:00.0000000', '2026-12-03T12:00:00.0000000'))).start.date).toBe('2026-12-02');
+    // Chatham standard time (UTC+12:45, June): local midnight 06-02 is 06-01T11:15Z, which rounds to 06-01.
+    expect((await read(ev('Chatham Islands Standard Time', '2026-06-01T11:15:00.0000000', '2026-06-02T11:15:00.0000000'))).start.date).toBe('2026-06-02');
+  });
+
+  it('does not read a prototype property as a zone, and an unknown end zone falls back', async () => {
+    const out = await read(ev('constructor', '2026-12-01T14:00:00.0000000', '2026-12-02T14:00:00.0000000', 'Nowhere Standard Time'));
+    expect(out.start.date).toBe('2026-12-02');
+    expect(out.end.date).toBe('2026-12-03');
+  });
+
+  it('falls back to the nearest UTC midnight for a missing, unknown or disagreeing zone', async () => {
+    for (const zone of [null, 'Nowhere Standard Time', 'Pacific Standard Time']) {
+      const out = await read(ev(zone, '2026-12-01T14:00:00.0000000', '2026-12-02T14:00:00.0000000'));
+      expect([zone, out.start.date]).toEqual([zone, '2026-12-02']);
+    }
+  });
+});
+
 describe('schedule id matching is linear (SEC10 P2)', () => {
   it('refuses a 100 KB pathological id quickly, and an over-long id by length', async () => {
     const connectionId = await seedConnection();

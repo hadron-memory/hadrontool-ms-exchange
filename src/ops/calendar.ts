@@ -7,6 +7,7 @@
  */
 import { z } from 'zod';
 import { ProviderUnavailableError } from '../errors.js';
+import { WINDOWS_TO_IANA } from './windowsZones.js';
 import type { GraphEvent, GraphScheduleInfo } from '../providers/msgraph/types.js';
 
 /**
@@ -104,26 +105,56 @@ function response(r: string | undefined): EventResponse {
   return 'none';
 }
 
-/**
- * The calendar date of an all-day boundary. Graph documents an all-day event as
- * midnight in one time zone, but whether the UTC rendering we request keeps that
- * floating midnight or converts it to a UTC instant is NOT verified against a
- * real tenant. Either way the instant is within half a day of the intended
- * date's midnight for any zone from UTC-12 to UTC+12, so rounding to the NEAREST
- * UTC midnight is right for both renderings. Known gaps, only if Graph converts
- * (unverified on a tenant): any zone east of UTC+12 (UTC+12:45 Chatham, UTC+13 NZDT,
- * Tonga, Samoa, UTC+14 Kiribati) converts to a time before 12:00 the day before and
- * rounds to the wrong day. Exactly UTC-12 (uninhabited) lands on a tie, which rounds
- * to the next day; UTC+12 (NZST, Fiji), the inhabited zone on that tie, is right.
- */
-export function allDayDate(dateTime: string): string {
-  const t = Date.parse(graphUtc(dateTime));
+/** A zone name Graph reports (IANA, or Windows mapped to IANA) as a name Intl accepts, or null when unknown. */
+function ianaZone(name: string | null | undefined): string | null {
+  if (!name) return null;
+  for (const candidate of [name, Object.hasOwn(WINDOWS_TO_IANA, name) ? WINDOWS_TO_IANA[name] : undefined]) {
+    if (!candidate) continue;
+    try {
+      new Intl.DateTimeFormat('en-US', { timeZone: candidate });
+      return candidate;
+    } catch {
+      /* not an IANA name Intl knows; try the next form */
+    }
+  }
+  return null;
+}
+
+/** The nearest-UTC-midnight date: right for either rendering in any zone from UTC-12 to UTC+12. The fallback for an unknown zone. */
+function roundedDate(t: number): string {
   return new Date(Math.round(t / DAY_MS) * DAY_MS).toISOString().slice(0, 10);
 }
 
-function boundary(t: { dateTime: string }, allDay: boolean) {
+/**
+ * The calendar date of an all-day boundary. Graph documents an all-day event as midnight in the event's own
+ * zone (`originalStartTimeZone` / `originalEndTimeZone`), and the UTC rendering we request may keep that floating
+ * midnight or convert it to a UTC instant. Both are handled from the zone, with no rounding:
+ *  - the instant is exactly midnight UTC: it is the floating rendering (or any UTC+0 zone, which gives the same
+ *    date), so the UTC date is the date. This is a shortcut: the rounding fallback gives the same answer;
+ *  - otherwise it is converted: the date is the instant's date in the event's own zone, accepted only when that
+ *    is local midnight (a nonexistent midnight or a disagreeing zone is not trusted).
+ * A missing or unknown zone, or a local time that is not midnight, falls back to the nearest UTC midnight, which is
+ * right for any zone from UTC-12 to UTC+12 (and wrong east of UTC+12 only for a converted instant, the case a known
+ * zone now covers).
+ */
+export function allDayDate(dateTime: string, zone?: string | null): string {
+  const t = Date.parse(graphUtc(dateTime));
+  if (t % DAY_MS === 0) return new Date(t).toISOString().slice(0, 10);
+  const tz = ianaZone(zone);
+  if (tz) {
+    const parts = Object.fromEntries(
+      new Intl.DateTimeFormat('en-CA', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' })
+        .formatToParts(new Date(t))
+        .map((p) => [p.type, p.value]),
+    ) as Record<string, string>;
+    if (parts.hour === '00' && parts.minute === '00' && parts.second === '00') return `${parts.year}-${parts.month}-${parts.day}`;
+  }
+  return roundedDate(t);
+}
+
+function boundary(t: { dateTime: string }, allDay: boolean, zone?: string | null) {
   return allDay
-    ? { dateTime: null, date: allDayDate(t.dateTime), timeZone: null }
+    ? { dateTime: null, date: allDayDate(t.dateTime, zone), timeZone: null }
     : { dateTime: graphUtc(t.dateTime), date: null, timeZone: 'UTC' };
 }
 
@@ -136,8 +167,8 @@ export function normalizeEvent(e: GraphEvent) {
     title: e.subject ?? null,
     description: e.bodyPreview ?? null,
     location: e.location?.displayName || null,
-    start: boundary(e.start, allDay),
-    end: boundary(e.end, allDay),
+    start: boundary(e.start, allDay, e.originalStartTimeZone),
+    end: boundary(e.end, allDay, e.originalEndTimeZone ?? e.originalStartTimeZone),
     isAllDay: allDay,
     status: e.isCancelled ? ('cancelled' as const) : e.showAs === 'tentative' ? ('tentative' as const) : ('confirmed' as const),
     organizer: e.organizer?.emailAddress
