@@ -52,8 +52,8 @@ in production the service refuses to start without it. Only
   schedule count is a `validation_error` before any Graph call.
 - No `get-event`, `list-calendars` or calendar write operation exists.
 
-**Re-consent:** hadron-server builds the authorize URL, so its scope list (hadron-server#633) must add `Calendars.Read`; this tool sends **no** `scope` on the code exchange or the refresh, so Microsoft answers with the scopes actually consented. `Calendars.Read` must also be
-added to the Azure AD app registration before it can be granted. A connection made before that has
+**Re-consent:** hadron-server builds the authorize URL, so its scope list (hadron-server#633) must add `Calendars.Read`; this tool sends **no** `scope` on the code exchange or the refresh, so Microsoft answers with the scopes actually consented: the token carries every scope the user consented to. Keep the Azure AD app registration minimal (no scopes beyond those this tool needs), because anything the registration offers can end up on the token. `Calendars.Read` must also be
+added to the app registration before it can be granted. A connection made before that has
 a token without it: its calendar reads answer `provider_scope_missing` (HTTP 403, `scope` field; only for a Graph access-denied code, any other 403 is `provider_forbidden`).
 That is NOT `connection_unauthorized`: the mailbox grant is intact, the connection is not marked
 `ERROR`, and mail keeps working. The user reconnects to grant the scope. New connections get it at
